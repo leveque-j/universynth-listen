@@ -81,6 +81,7 @@ details ul { margin: 6px 0 0; padding-left: 18px } details li { margin: 2px 0 }
 
 .read { display: grid; gap: 8px; min-width: 0 }
 .nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; font: 12px/1.25 var(--mono); color: var(--muted) }
+.nums.six { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 .nums b { display: block; font: 500 15px/1.3 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums }
 .nums .good b { color: var(--good) } .nums .warn b { color: var(--warn) } .nums .bad b { color: var(--bad) }
 .bands svg { width: 100%; height: 58px; display: block; overflow: visible }
@@ -111,6 +112,8 @@ footer { margin-top: 28px; font-size: 13px; color: var(--muted) }
       <option value="-shape">Furthest first</option>
       <option value="frame">Closest over time first</option>
       <option value="loud">Biggest loudness gap first</option>
+      <option value="attack">Worst attack first</option>
+      <option value="shift">Biggest spectral shift first</option>
       <option value="title">Name</option>
     </select>
     <label class="toggle"><input type="checkbox" id="match"> Match loudness</label>
@@ -143,7 +146,7 @@ footer { margin-top: 28px; font-size: 13px; color: var(--muted) }
     [median(P.map(p => p.frame)).toFixed(2) + ' dB', 'median gap over time'],
     [fmt(median(P.map(p => p.loud)), 2) + ' dB', `median loudness, ${D.target} vs ${D.source}`],
   ].map(([v, l]) => `<div><b>${v}</b>${l}</div>`).join('');
-  $('#foot').innerHTML = `Spectrum gap: mean difference of the averaged third-octave spectra, 60 Hz–12 kHz, level removed. Gap over time: the same per 50 ms frame, so it also catches envelope and modulation differences. Loudness: integrated LUFS of ${esc(D.target)} minus ${esc(D.source)}. Brightness: ratio of spectral centroids. The band chart shows, per frequency band, ${esc(D.target)} minus ${esc(D.source)}: up (teal) = ${esc(D.target)} has more energy there, down (orange) = less, ±9 dB. Brightness below 1 means ${esc(D.target)} is darker overall.` + (D.mapping ? ` Parameter mapping: <code>${esc(D.mapping)}</code>.` : '');
+  $('#foot').innerHTML = `Spectrum gap: mean difference of the averaged third-octave spectra, 60 Hz–12 kHz, level removed. Gap over time: the same per 50 ms frame, so it also catches envelope and modulation differences. Loudness: integrated LUFS of ${esc(D.target)} minus ${esc(D.source)}. Brightness: ratio of spectral centroids. The band chart shows, per frequency band, ${esc(D.target)} minus ${esc(D.source)}: up (teal) = ${esc(D.target)} has more energy there, down (orange) = less, ±9 dB. Brightness below 1 means ${esc(D.target)} is darker overall.` + (P.some(p => p.attack != null) ? ` Attack: the spectrum gap in the first 60 ms of each note, which catches clicks, zaps and bite that the averages smooth over. Shift: how far, in Hz, the energy sits from ${esc(D.source)}'s on average, so a slightly wrong cutoff scores small and a wrong register scores big.` : '') + (D.mapping ? ` Parameter mapping: <code>${esc(D.mapping)}</code>.` : '');
 
   // Type chips
   const types = {}; P.forEach(p => types[p.type] = (types[p.type] || 0) + 1);
@@ -214,11 +217,13 @@ footer { margin-top: 28px; font-size: 13px; color: var(--muted) }
         <div class="wave" title="Top: ${esc(D.source)} · bottom: ${esc(D.target)} · click to jump"><canvas></canvas></div>
       </div>
       <div class="read">
-        <div class="nums">
+        <div class="nums${p.attack != null || p.shift != null ? ' six' : ''}">
           <div class="${q(p.shape, 1.5, 3)}" title="Averaged spectrum gap"><b>${p.shape.toFixed(2)}</b>spectrum</div>
           <div class="${q(p.frame, 4, 6)}" title="Spectrum gap per 50 ms frame"><b>${p.frame.toFixed(2)}</b>over time</div>
           <div class="${q(p.loud == null ? null : Math.abs(p.loud), 1, 3)}" title="${esc(D.target)} minus ${esc(D.source)}, LUFS"><b>${fmt(p.loud)}</b>loudness</div>
-          <div class="${q(Math.abs(Math.log2(p.bright)), 0.1, 0.3)}" title="Spectral centroid ratio"><b>×${p.bright.toFixed(2)}</b>brightness</div>
+          <div class="${q(Math.abs(Math.log2(p.bright)), 0.1, 0.3)}" title="Spectral centroid ratio"><b>×${p.bright.toFixed(2)}</b>brightness</div>${p.attack != null ? `
+          <div class="${q(p.attack, 3, 6)}" title="Spectrum gap in the first 60 ms of each note (clicks, zaps, bite), dB"><b>${p.attack.toFixed(1)}</b>attack</div>` : ''}${p.shift != null ? `
+          <div class="${q(p.shift, 300, 900)}" title="How far the spectrum's energy sits from ${esc(D.source)}'s, averaged over time (spectral optimal transport), Hz"><b>${p.shift}</b>shift Hz</div>` : ''}
         </div>
         <div class="bands">${bandsSvg(p)}<div class="cap"><span>↓ ${esc(D.target)} has less</span><span>${esc(D.target)} has more ↑</span></div></div>
       </div>`;
@@ -329,7 +334,8 @@ footer { margin-top: 28px; font-size: 13px; color: var(--muted) }
     const term = $('#q').value.trim().toLowerCase(), key = $('#sort').value;
     let v = P.filter(p => (typeSel === 'All' || p.type === typeSel) && (colSel === 'All' || p.collection === colSel) &&
       (!term || (p.title + ' ' + p.id + ' ' + p.type + ' ' + (p.collection || '') + ' ' + p.notes.join(' ')).toLowerCase().includes(term)));
-    const by = { shape: p => p.shape, '-shape': p => -p.shape, frame: p => p.frame, loud: p => p.loud == null ? -1e9 : -Math.abs(p.loud) };
+    const by = { shape: p => p.shape, '-shape': p => -p.shape, frame: p => p.frame, loud: p => p.loud == null ? -1e9 : -Math.abs(p.loud),
+      attack: p => p.attack == null ? 1e9 : -p.attack, shift: p => p.shift == null ? 1e9 : -p.shift };
     v.sort(key === 'title' ? (x, y) => x.title.localeCompare(y.title) : (x, y) => by[key](x) - by[key](y));
     list.replaceChildren(...v.map(p => rows.get(p.id).el));
     if (!v.length) list.innerHTML = `<p class="empty">No patches match “${esc(term)}”${typeSel !== 'All' ? ` in ${esc(typeSel)}` : ''}.</p>`;
